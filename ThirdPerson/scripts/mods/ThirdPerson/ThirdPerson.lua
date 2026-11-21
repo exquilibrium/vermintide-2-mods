@@ -287,7 +287,7 @@ local function set_unit_min_fade(unit, fade)
 end
 
 mod.update_model_opacity = function (self, force_visible)
-	local player = Managers.player and Managers.player:local_player()
+	local player = Managers.player and Managers.player:local_player_safe()
 	local unit = player and player.player_unit
 
 	if not unit or not Unit.alive(unit) then

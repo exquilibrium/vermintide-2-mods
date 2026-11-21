@@ -539,6 +539,13 @@ third person is active and reset to 0 when it's turned off or the mod is
 disabled. Skipped while the unit is invisible (vanilla owns the fade then and
 resets it to 0 on exit; we re-apply after). Localization strings use `%%`
 because they go through `string.format`.
+The per-frame update runs from mod load onward - including the loading
+screen/title, before the network backend exists - so it must use
+`Managers.player:local_player_safe()`, NOT `local_player()`:
+`local_player()` calls `Network.peer_id()`, which throws "Network backend has
+not been set" (reported as an error at `player_manager.lua:559` before
+loading into the keep). `local_player_safe()` bails when the network manager
+or game session isn't up. Any other per-frame code must follow the same rule.
 **Not tested in-game.** Unverified: whether weapons/attachments fade with the
 body (vanilla invisibility handles those through flow events, which this
 doesn't trigger), and whether the engine's own camera-distance fade
