@@ -34,6 +34,15 @@ mod_data.options = {
 			function_name = "toggle_shoulder_side_pressed",
 		},
 		{
+			setting_id = "model_opacity",
+			type = "numeric",
+			tooltip = "model_opacity_tooltip",
+			default_value = 100,
+			unit_text = "model_opacity_unit",
+			decimals_number = 0,
+			range = {0, 100},
+		},
+		{
 			setting_id = "camera_settings_group",
 			type = "group",
 			sub_widgets = {

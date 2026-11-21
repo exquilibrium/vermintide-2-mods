@@ -8,6 +8,22 @@ mod:dofile("scripts/mods/"..mod:get_name().."/version")
 
 mod.third_person_active = false
 
+-- Per-frame dispatcher. `mod.update` is a single field VMF calls every
+-- frame, so only one place may assign it; anything needing a per-frame tick
+-- registers through `mod:add_update_function(fn)` instead. Same pattern as
+-- TourneyBalance's main file (not a VMF built-in - it must be defined here).
+local _update_functions = {}
+
+mod.add_update_function = function (self, func)
+	_update_functions[#_update_functions + 1] = func
+end
+
+mod.update = function (dt)
+	for i = 1, #_update_functions do
+		_update_functions[i](dt)
+	end
+end
+
 -- TransformCamera nodes whose position we override to match our camera
 -- settings. Only "over_shoulder" is ever actually activated by this mod
 -- now (see the set_zooming/switch_variable_zoom hooks below - zoom is
@@ -254,6 +270,68 @@ mod.set_third_person_active = function (self, active)
 		self._weapon_special_zoom_active = false
 	end
 end
+
+-- Own-model opacity ("model_opacity" setting, percent). Same mechanism as
+-- TourneyBalance's skeleton transparency and vanilla's own invisibility:
+-- FadeSystem:set_min_fade, which only changes how the unit is drawn
+-- (0 = fully visible, 1 = fully faded - so the fade is 1 - opacity). Only
+-- applied while third person is active; reset to 0 when it's turned off.
+-- See README.md ("Own model opacity").
+local function set_unit_min_fade(unit, fade)
+	local entity_manager = Managers.state and Managers.state.entity
+	local fade_system = entity_manager and entity_manager:system("fade_system")
+
+	if fade_system and fade_system.set_min_fade then
+		fade_system:set_min_fade(unit, fade)
+	end
+end
+
+mod.update_model_opacity = function (self, force_visible)
+	local player = Managers.player and Managers.player:local_player()
+	local unit = player and player.player_unit
+
+	if not unit or not Unit.alive(unit) then
+		self._model_fade_unit = nil
+		self._model_fade_value = nil
+
+		return
+	end
+
+	local status_extension = ScriptUnit.has_extension(unit, "status_system")
+
+	-- Vanilla invisibility owns the unit's fade while it's active (and resets
+	-- it to 0 when it ends) - leave it alone and re-apply afterward.
+	if status_extension and status_extension:is_invisible() then
+		self._model_fade_value = nil
+
+		return
+	end
+
+	local wanted_fade = 0
+
+	if self.third_person_active and not force_visible then
+		wanted_fade = 1 - math.clamp((self:get("model_opacity") or 100) / 100, 0, 1)
+	end
+
+	-- A fresh unit (new map, respawn) is already at 0, nothing to undo.
+	local applied_fade = self._model_fade_unit == unit and self._model_fade_value or 0
+
+	if applied_fade == wanted_fade then
+		self._model_fade_unit = unit
+		self._model_fade_value = wanted_fade
+
+		return
+	end
+
+	set_unit_min_fade(unit, wanted_fade)
+
+	self._model_fade_unit = unit
+	self._model_fade_value = wanted_fade
+end
+
+mod:add_update_function(function (dt)
+	mod:update_model_opacity()
+end)
 
 -- Blocks the toggle third person keybind
 local function is_in_toggle_blocked_state(status_extension)
@@ -783,7 +861,10 @@ end)
 -- (zooming == false) is NOT redirected: letting vanilla run normally there
 -- already correctly picks "over_shoulder" for third person on its own.
 mod:hook(GenericStatusExtension, "set_zooming", function (func, self, zooming, camera_name)
-	if not mod.third_person_active then
+	-- This extension also runs for bots (and other players) aiming - without
+	-- the local-player check their aim set mod._is_aiming and zoomed OUR
+	-- camera's FOV. See README.md ("Bots aiming zoomed the camera").
+	if not mod.third_person_active or not mod:is_local_player_unit(self.unit) then
 		return func(self, zooming, camera_name)
 	end
 
@@ -816,7 +897,7 @@ end)
 -- once redirected) cycling changed the active node. See README.md
 -- ("Weapon zoom, entirely mod-owned").
 mod:hook(GenericStatusExtension, "switch_variable_zoom", function (func, self, zoom_table)
-	if not mod.third_person_active then
+	if not mod.third_person_active or not mod:is_local_player_unit(self.unit) then
 		return func(self, zoom_table)
 	end
 
@@ -835,4 +916,5 @@ end)
 
 mod.on_disabled = function ()
 	mod:set_third_person_active(false)
+	mod:update_model_opacity(true)
 end

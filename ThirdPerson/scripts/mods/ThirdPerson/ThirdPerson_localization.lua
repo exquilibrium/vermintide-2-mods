@@ -7,7 +7,7 @@ return {
 		en = "%s: Failed to check the Steam Workshop for updates.",
 	},
 	last_build = {
-		en = "Last Build: 2026-10-12 12:32 UTC",
+		en = "Last Build: 2026-11-21 00:36 UTC",
 	},
 	MUC_out_of_date = {
 		en = "%s: A newer version is available on the Steam Workshop. Please update it.",
@@ -26,6 +26,17 @@ return {
 	toggle_shoulder_side_keybind_tooltip = {
 		en = "Switch the third person camera between the left and right shoulder."
 			.."\nIf the Default Camera Position below is currently set to Center, this switches it to the right shoulder.",
+	},
+
+	model_opacity = {
+		en = "Model Opacity",
+	},
+	model_opacity_tooltip = {
+		-- %% because mod localization strings go through string.format
+		en = "How visible your own character model is in third person (100%% = fully visible, 0%% = invisible). Does nothing in first person.",
+	},
+	model_opacity_unit = {
+		en = "%%",
 	},
 
 	camera_settings_group = {

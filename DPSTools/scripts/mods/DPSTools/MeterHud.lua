@@ -42,10 +42,43 @@ local TOOLBAR_ROW_HEIGHT_SCALE = 1
 -- rather than padding individual elements against the box edge one at a time.
 local BOX_PADDING = 5
 
--- Drawn late in the frame (see DPSTools.lua's IngameUI.post_update hook) and given a
--- z well above typical HUD element depths, so this panel stacks on top of other UI
--- rather than getting buried under it.
-local BASE_LAYER = 500
+-- Drawn late in the frame (see DPSTools.lua's hooks) on the game's top-most UI
+-- renderer, at a z above the highest layer the game's own UI uses (999), so this
+-- panel stacks on top of everything rather than getting buried under it.
+local BASE_LAYER = 1000
+
+-- The dark background box is deliberately not part of that top-most stack: it's drawn
+-- on the regular (lower) renderer at an ordinary HUD depth, so other UI can cover it,
+-- while the text, buttons and bars on top of it stay above everything.
+local BACKGROUND_LAYER = 500
+
+-- All layout math in this file is in real screen pixels (matching
+-- RESOLUTION_LOOKUP.res_w/res_h and the Mouse cursor). UIRenderer.draw_rect,
+-- draw_rounded_rect (radius too) and draw_text multiply what they're given by
+-- RESOLUTION_LOOKUP.scale, and text_size returns that same scaled-down unit, so
+-- every renderer call goes through these wrappers to convert at the boundary.
+-- Font sizes and UIGetFontHeight are already real pixels and pass straight through.
+local function text_width_px(ui_renderer, text, font_size)
+    return UIRenderer.text_size(ui_renderer, text, FONT_MATERIAL, font_size) * RESOLUTION_LOOKUP.scale
+end
+
+local function draw_rect_px(ui_renderer, x, y, layer, w, h, color)
+    local inv = RESOLUTION_LOOKUP.inv_scale
+
+    UIRenderer.draw_rect(ui_renderer, { x * inv, y * inv, layer }, { w * inv, h * inv }, color)
+end
+
+local function draw_rounded_rect_px(ui_renderer, x, y, layer, w, h, radius, color)
+    local inv = RESOLUTION_LOOKUP.inv_scale
+
+    UIRenderer.draw_rounded_rect(ui_renderer, { x * inv, y * inv, layer }, { w * inv, h * inv }, radius * inv, color)
+end
+
+local function draw_text_px(ui_renderer, text, font_size, x, y, layer, color)
+    local inv = RESOLUTION_LOOKUP.inv_scale
+
+    UIRenderer.draw_text(ui_renderer, text, FONT_MATERIAL, font_size, FONT_NAME, Vector3(x * inv, y * inv, layer), color)
+end
 
 local function FormatTime(seconds)
     seconds = MathfFloor(seconds)
@@ -66,7 +99,7 @@ end
 -- UIRenderer.crop_text_width, which always adds one). Binary search over byte length
 -- since text_size is the only way to know how wide a given prefix actually is.
 local function crop_text_to_width(ui_renderer, text, font_size, max_width)
-    if UIRenderer.text_size(ui_renderer, text, FONT_MATERIAL, font_size) <= max_width then
+    if text_width_px(ui_renderer, text, font_size) <= max_width then
         return text
     end
 
@@ -75,7 +108,7 @@ local function crop_text_to_width(ui_renderer, text, font_size, max_width)
     while low < high do
         local mid = MathfFloor((low + high + 1) / 2)
 
-        if UIRenderer.text_size(ui_renderer, string.sub(text, 1, mid), FONT_MATERIAL, font_size) <= max_width then
+        if text_width_px(ui_renderer, string.sub(text, 1, mid), font_size) <= max_width then
             low = mid
         else
             high = mid - 1
@@ -96,7 +129,7 @@ local function draw_row_text(ui_renderer, text, font_size, column_x, max_width, 
     local cropped_text = crop_text_to_width(ui_renderer, text, font_size, max_width)
     local text_y = row_y - row_height / 2 - font_center_offset
 
-    UIRenderer.draw_text(ui_renderer, cropped_text, FONT_MATERIAL, font_size, FONT_NAME, Vector3(column_x, text_y, layer), TEXT_COLOR)
+    draw_text_px(ui_renderer, cropped_text, font_size, column_x, text_y, layer, TEXT_COLOR)
 end
 
 -- Draws this one row's own bottom border plus its own column dividers (positioned via
@@ -107,13 +140,13 @@ end
 local function draw_row_separators(ui_renderer, content_x, content_w, row_y, row_height, column_x_offsets, column_size, separator_thickness, layer, dragging_separator)
     local row_bottom = row_y - row_height
 
-    UIRenderer.draw_rect(ui_renderer, { content_x, row_bottom, layer }, { content_w, separator_thickness }, SEPARATOR_COLOR)
+    draw_rect_px(ui_renderer, content_x, row_bottom, layer, content_w, separator_thickness, SEPARATOR_COLOR)
 
     for i = 1, column_size - 1 do
         local separator_x = content_x + column_x_offsets[i + 1]
         local color = i == dragging_separator and SEPARATOR_DRAGGING_COLOR or SEPARATOR_COLOR
 
-        UIRenderer.draw_rect(ui_renderer, { separator_x, row_bottom, layer }, { separator_thickness, row_height }, color)
+        draw_rect_px(ui_renderer, separator_x, row_bottom, layer, separator_thickness, row_height, color)
     end
 end
 
@@ -165,6 +198,7 @@ MeterHud.init = function(self, mod)
     self._current_meter_template = {}
 
     self._visible = false
+    self._hidden = false
     self._dragging_separator = nil
     self._column_ratios_by_mode = {}
     self._toolbar_mouse_was_down = false
@@ -172,20 +206,14 @@ MeterHud.init = function(self, mod)
     self:set_mode("dps")
 end
 
--- w_ratio/h_ratio are a direct fraction of the full reference canvas (1 = the whole
--- screen, no margin held back). Only size is computed here - position is computed in
--- draw() directly against the real screen bounds (not this reference canvas), so
+-- w_ratio is a direct fraction of the full reference canvas (1 = the whole screen, no
+-- margin held back). Only width is computed here - height is derived from the row
+-- count in draw() so the box always fits its content, and position is computed there
+-- directly against the real screen bounds (not this reference canvas), so
 -- x_ratio/y_ratio reach the screen's true edges/corners on any aspect ratio, not just
 -- whatever sub-region the 1920x1080 canvas happens to occupy on non-16:9 displays.
-MeterHud._calculate_rect = function(self)
-    local mod = self._mod
-
-    local w_ratio, h_ratio = mod:get("meter_width_ratio"), mod:get("meter_height_ratio")
-
-    local calculated_w = REFERENCE_WIDTH * w_ratio
-    local calculated_h = REFERENCE_HEIGHT * h_ratio
-
-    return calculated_w, calculated_h
+MeterHud._calculate_width = function(self)
+    return REFERENCE_WIDTH * self._mod:get("meter_width_ratio")
 end
 
 -- Per-column widths as ratios of the panel width (summing to 1), evenly split by
@@ -257,10 +285,9 @@ end
 -- dpsclear/dpsdefault/dpsmode text commands used to make.
 --
 -- "pin"/"close" don't set self._visible directly - visibility is recomputed every
--- frame from the pinned setting and whether the tab screen is up (see
--- MeterHud.update_auto_visibility), so these just drive that setting: pin forces
--- the meter visible all the time, close (like unpin) drops it back to
--- tab-screen-only.
+-- frame (see MeterHud.update_auto_visibility), so these just drive its inputs: pin
+-- forces the meter visible all the time, close hides it entirely until the show
+-- keybind is pressed.
 MeterHud._handle_toolbar_click = function(self, id)
     local scoreController = self._scoreController
 
@@ -282,7 +309,7 @@ MeterHud._handle_toolbar_click = function(self, id)
     elseif id == "pin" then
         self:toggle_pin()
     elseif id == "close" then
-        self._mod:set("meter_tab_screen_only", true, true)
+        self:hide()
     end
 end
 
@@ -290,19 +317,19 @@ end
 -- HUD renderer - the same one drawing health bars and chat, already correct in
 -- every window mode. No Imgui, no raw input capture, nothing that can touch the
 -- game window itself.
-MeterHud.draw = function(self, ui_renderer)
+MeterHud.draw = function(self, ui_renderer, background_renderer)
     if not self._visible then
         return
     end
 
     local mod = self._mod
-    local calculated_w, calculated_h = self:_calculate_rect()
+    local calculated_w = self:_calculate_width()
 
-    -- UIRenderer's raw draw_rect/draw_text calls expect actual screen pixels, not
-    -- auto-scaled reference units - every other piece of native/mod HUD code
-    -- (e.g. MMONames.lua's font sizing) converts its own reference-space values via
-    -- RESOLUTION_LOOKUP.scale before handing them over. We do the same here, which
-    -- is what makes this correct at resolutions other than exactly 1920x1080.
+    -- Everything below is laid out in real screen pixels, scaled from the
+    -- 1920x1080 reference by our own scale; the *_px wrappers at the top of this
+    -- file convert to UIRenderer's units on the way out. (Previously these pixel
+    -- values went to UIRenderer directly, which scaled them a second time - harmless
+    -- at 1080p, but oversized and pushed off-screen at higher resolutions.)
     --
     -- We compute our own scale here instead of reading RESOLUTION_LOOKUP.scale
     -- directly, because that value gets capped at 1 by the game's own
@@ -314,7 +341,23 @@ MeterHud.draw = function(self, ui_renderer)
     local scale = MathfMin(RESOLUTION_LOOKUP.res_w / REFERENCE_WIDTH, RESOLUTION_LOOKUP.res_h / REFERENCE_HEIGHT)
 
     calculated_w = calculated_w * scale
-    calculated_h = calculated_h * scale
+
+    local font_scale = tonumber(mod:get("meter_font_scale")) or 1
+    local font_size = BASE_FONT_SIZE * font_scale * scale
+    local row_height = ROW_HEIGHT * font_scale * scale
+    local separator_thickness = SEPARATOR_THICKNESS * scale
+    local cell_padding = CELL_PADDING * scale
+    local box_padding = BOX_PADDING * scale
+
+    local scoreController = self._scoreController
+    local scores = scoreController:GetScores()
+
+    -- Height is derived from what's actually drawn - the toolbar row, the header row
+    -- and one row per player currently in the score list, plus the inset on both
+    -- sides - so the background box always wraps the table exactly instead of being a
+    -- fixed size the rows can overflow (or leave empty space inside).
+    local content_h = row_height * (TOOLBAR_ROW_HEIGHT_SCALE + 1 + #scores)
+    local calculated_h = content_h + box_padding * 2
 
     -- Position is computed directly against the real screen bounds (not the
     -- reference canvas), so x_ratio=0/1 and y_ratio=0/1 reach the screen's actual
@@ -323,26 +366,26 @@ MeterHud.draw = function(self, ui_renderer)
     local x_ratio, y_ratio = mod:get("meter_window_x_ratio"), mod:get("meter_window_y_ratio")
 
     local calculated_x = (RESOLUTION_LOOKUP.res_w - calculated_w) * x_ratio
-    local calculated_y = (RESOLUTION_LOOKUP.res_h - calculated_h) * y_ratio
+
+    -- The box's top edge is what y_ratio pins, so the box grows downward as players
+    -- are added instead of shifting around. The top edge is placed as if the box were
+    -- at its minimum height (toolbar + header, no players) - that way y_ratio=0/1 still
+    -- reach the bottom/top of the screen when empty - and the bottom is clamped to the
+    -- screen so a tall list near the bottom pushes up rather than running off-screen.
+    local min_h = row_height * (TOOLBAR_ROW_HEIGHT_SCALE + 1) + box_padding * 2
+    local top_y = min_h + (RESOLUTION_LOOKUP.res_h - min_h) * y_ratio
+    local calculated_y = MathfMax(0, top_y - calculated_h)
 
     local background_alpha = tonumber(mod:get("meter_background_alpha"))
 
-    UIRenderer.draw_rounded_rect(ui_renderer, { calculated_x, calculated_y, BASE_LAYER }, { calculated_w, calculated_h }, PANEL_CORNER_RADIUS * scale, { background_alpha, 0, 0, 0 })
+    draw_rounded_rect_px(background_renderer or ui_renderer, calculated_x, calculated_y, BACKGROUND_LAYER, calculated_w, calculated_h, PANEL_CORNER_RADIUS * scale, { background_alpha, 0, 0, 0 })
 
     -- The table (rows, separators, everything below) is laid out within this inset
     -- content rect rather than the background box's own bounds, so nothing in it
     -- touches the box edge.
-    local box_padding = BOX_PADDING * scale
     local content_x = calculated_x + box_padding
     local content_y = calculated_y + box_padding
     local content_w = calculated_w - box_padding * 2
-    local content_h = calculated_h - box_padding * 2
-
-    local font_scale = tonumber(mod:get("meter_font_scale")) or 1
-    local font_size = BASE_FONT_SIZE * font_scale * scale
-    local row_height = ROW_HEIGHT * font_scale * scale
-    local separator_thickness = SEPARATOR_THICKNESS * scale
-    local cell_padding = CELL_PADDING * scale
 
     local _, font_min, font_max = UIGetFontHeight(ui_renderer.gui, FONT_HEIGHT_KEY, font_size)
     local font_center_offset = (font_min + font_max) / 2
@@ -412,9 +455,7 @@ MeterHud.draw = function(self, ui_renderer)
         end
     end
 
-    local scoreController = self._scoreController
     local rect_alpha = tonumber(mod:get("meter_rect_alpha"))
-    local scores = scoreController:GetScores()
 
     -- Rows are stacked from the content rect's far edge down to its near edge (rather
     -- than the other way around) so the header lands first and the sorted-descending
@@ -442,7 +483,7 @@ MeterHud.draw = function(self, ui_renderer)
     for index, item in ipairs(TOOLBAR_ITEMS) do
         if not item.separator then
             local label = self:_toolbar_label(item)
-            local label_width = UIRenderer.text_size(ui_renderer, label, FONT_MATERIAL, font_size)
+            local label_width = text_width_px(ui_renderer, label, font_size)
             local button_width = label_width + toolbar_text_padding * 2
 
             toolbar_button_labels[index] = label
@@ -491,11 +532,11 @@ MeterHud.draw = function(self, ui_renderer)
                 button_color = TOOLBAR_BUTTON_HOVER_COLOR
             end
 
-            UIRenderer.draw_rounded_rect(ui_renderer, { toolbar_x, toolbar_button_y, BASE_LAYER + 3 }, { button_width, toolbar_button_height }, TOOLBAR_BUTTON_CORNER_RADIUS * scale, button_color)
+            draw_rounded_rect_px(ui_renderer, toolbar_x, toolbar_button_y, BASE_LAYER + 3, button_width, toolbar_button_height, TOOLBAR_BUTTON_CORNER_RADIUS * scale, button_color)
 
             local text_y = toolbar_button_y + toolbar_button_height / 2 - font_center_offset
 
-            UIRenderer.draw_text(ui_renderer, toolbar_button_labels[index], FONT_MATERIAL, font_size, FONT_NAME, Vector3(toolbar_x + toolbar_text_padding, text_y, BASE_LAYER + 4), TEXT_COLOR)
+            draw_text_px(ui_renderer, toolbar_button_labels[index], font_size, toolbar_x + toolbar_text_padding, text_y, BASE_LAYER + 4, TEXT_COLOR)
 
             -- Only add the small fixed gap when the next item is another button -
             -- a following separator already brings its own (wider) gap, and adding
@@ -522,7 +563,7 @@ MeterHud.draw = function(self, ui_renderer)
     -- Every row draws its own bottom border (see draw_row_separators), which doubles
     -- as the top border for the row below it - except the header, which has nothing
     -- above it to borrow one from, so it gets its own top border here.
-    UIRenderer.draw_rect(ui_renderer, { content_x, row_y, BASE_LAYER + 2 }, { content_w, separator_thickness }, SEPARATOR_COLOR)
+    draw_rect_px(ui_renderer, content_x, row_y, BASE_LAYER + 2, content_w, separator_thickness, SEPARATOR_COLOR)
 
     for i, element in ipairs(meter_template.elements) do
         local text = element.category == "time" and FormatTime(scoreController.elapsed_time) or element.display_text
@@ -536,16 +577,30 @@ MeterHud.draw = function(self, ui_renderer)
 
     row_y = row_y - row_height
 
+    local top_percent = 0
+
+    for i = 1, #scores do
+        local percent = scores[i].data[self._mode].percent
+
+        if percent == percent and percent > top_percent then
+            top_percent = percent
+        end
+    end
+
     for i = 1, #scores do
         local playerScores = scores[i].data
         local meterScores = playerScores[self._mode]
         local rect_percent = meterScores.percent
         local bar_width
 
-        if rect_percent < 0.1 or rect_percent ~= rect_percent then
+        -- meterScores.percent is this player's share of the team total, so bars sized
+        -- straight off it would never fill the meter with more than one player. Sized
+        -- relative to the top scorer instead: the leader's bar spans the full width and
+        -- everyone else's is proportional to it.
+        if rect_percent ~= rect_percent or rect_percent < 0.1 or top_percent <= 0 then
             bar_width = content_w * 0.001
         else
-            bar_width = content_w * MathfMin(rect_percent, 100) * 0.01
+            bar_width = content_w * MathfMin(rect_percent / top_percent, 1)
         end
 
         local rect_color = playerScores.meterColor
@@ -563,7 +618,7 @@ MeterHud.draw = function(self, ui_renderer)
         local bar_height = row_height - bar_padding * 2
         local padded_bar_width = MathfMax(0, bar_width - bar_padding * 2)
 
-        UIRenderer.draw_rounded_rect(ui_renderer, { bar_x, bar_y, BASE_LAYER + 1 }, { padded_bar_width, bar_height }, BAR_CORNER_RADIUS * scale, { rect_alpha, rect_color[2], rect_color[3], rect_color[4] })
+        draw_rounded_rect_px(ui_renderer, bar_x, bar_y, BASE_LAYER + 1, padded_bar_width, bar_height, BAR_CORNER_RADIUS * scale, { rect_alpha, rect_color[2], rect_color[3], rect_color[4] })
 
         for j, element in ipairs(meter_template.elements) do
             local text
@@ -611,12 +666,35 @@ MeterHud.toggle_pin = function(self)
     self._mod:set("meter_tab_screen_only", self:is_pinned(), true)
 end
 
--- Called once a frame (see DPSTools.lua's IngameUI.post_update hook) with whether
--- the game's own tab/player-list screen is currently up. By default (pinned =
--- false) the meter is only visible while that screen is up; pinning it forces it
--- visible all the time regardless.
-MeterHud.update_auto_visibility = function(self, tab_screen_active)
-    local visible = self:is_pinned() or tab_screen_active
+-- Close fully hides the meter, regardless of pin/tab-screen state, until show() is
+-- called (see the show keybind in DPSTools.lua). Showing also pins it, so it comes
+-- back visible all the time rather than only while the tab screen is up.
+MeterHud.hide = function(self)
+    self._hidden = true
+end
+
+MeterHud.show = function(self)
+    self._hidden = false
+
+    self._mod:set("meter_tab_screen_only", false, true)
+end
+
+MeterHud.toggle_hidden = function(self)
+    if self._hidden then
+        self:show()
+    else
+        self:hide()
+    end
+end
+
+-- Called once a frame (see DPSTools.lua's IngameUI.post_update and level end view
+-- hooks) with whether the game's own tab/player-list screen is currently up. By
+-- default (pinned = false) the meter is only visible while that screen is up;
+-- pinning it forces it visible all the time regardless. always_visible is for
+-- screens with no tab screen at all (the level end scoreboard) - there the meter is
+-- shown whenever it hasn't been closed.
+MeterHud.update_auto_visibility = function(self, tab_screen_active, always_visible)
+    local visible = not self._hidden and (always_visible or self:is_pinned() or tab_screen_active)
 
     if not visible then
         self._dragging_separator = nil

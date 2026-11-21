@@ -508,6 +508,42 @@ result. Camera behavior is unaffected either way, since it's driven by
 `mod._is_aiming`/`mod._weapon_special_zoom_active` instead, but this is
 worth keeping in mind if a talent-specific bug surfaces later.
 
+### Bots aiming zoomed the camera (`set_zooming` / `switch_variable_zoom` gate)
+
+Symptom: the third-person camera/FOV would sometimes zoom in by itself when
+a bot aimed down sights. Cause: `GenericStatusExtension` is the same class
+for every player-controlled unit, bots included, so a bot's aim input called
+the `set_zooming` hook and set the global `mod._is_aiming` (and, via
+`switch_variable_zoom`, `mod._weapon_special_zoom_active`) that drive the
+LOCAL camera's FOV. Fix: both hooks now call straight through to vanilla
+unless `mod:is_local_player_unit(self.unit)` (same helper used by the other
+hooks, see "Crash when a bot's unit runs a get_owner_camera hook").
+Not confirmed in-game yet.
+
+## Own model opacity (`model_opacity` setting, `update_model_opacity`)
+
+Top-level 0-100% numeric setting (default 100 = unchanged). Uses the same
+mechanism as TourneyBalance's skeleton transparency
+(`logging_and_qol/skeleton_transparency.lua`) and vanilla invisibility
+(`GenericStatusExtension.set_invisible`): `FadeSystem:set_min_fade(unit,
+fade)` on the local `player_unit` (it has a `PlayerUnitFadeExtension`), where
+fade = `1 - opacity` (0 = fully visible). A per-frame update function only
+calls it when the wanted value or the unit changes. Driven by
+`mod:add_update_function`, a small dispatcher defined at the top of
+ThirdPerson.lua (same pattern as TourneyBalance's main file) over the single
+VMF `mod.update` field - it is NOT a VMF built-in, so it must be defined
+before first use (calling it undefined crashed init on the first try). Any
+future per-frame feature should register through it rather than assign
+`mod.update`. Applied only while
+third person is active and reset to 0 when it's turned off or the mod is
+disabled. Skipped while the unit is invisible (vanilla owns the fade then and
+resets it to 0 on exit; we re-apply after). Localization strings use `%%`
+because they go through `string.format`.
+**Not tested in-game.** Unverified: whether weapons/attachments fade with the
+body (vanilla invisibility handles those through flow events, which this
+doesn't trigger), and whether the engine's own camera-distance fade
+interacts with the minimum.
+
 ## TourneyBalance compatibility: Beam Staff never zoomed at all (`ActionBeam` hook)
 
 The user reported the Beam Staff never zoomed in third person - not a
