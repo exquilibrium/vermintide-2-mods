@@ -1,0 +1,11 @@
+mod = [
+	"ProximityChat"
+]
+
+package = [
+	"resource_packages/ProximityChat/ProximityChat"
+]
+
+lua = [
+	"scripts/mods/ProximityChat/*"
+]
