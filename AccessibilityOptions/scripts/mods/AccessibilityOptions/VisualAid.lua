@@ -5,8 +5,9 @@ local mod = get_mod("AccessibilityOptions")
 	Visual Aid - Sixth Sense
 
 	Sense Specials: every live special is outlined until it dies. The outline fades linearly with the
-	distance to the local player, exactly like the Sense Overheads fade: full color at NEAR_DISTANCE or
-	closer, FADE_END_BRIGHTNESS of it (35% black) at FAR_DISTANCE or further. Modelled on the WHC ISJYA
+	distance to the local player: full color at NEAR_DISTANCE or closer, fading toward WHITE (the same
+	strength curve as the Sense Overheads fade, which fades toward black) at FAR_DISTANCE or further,
+	where (1 - FADE_END_BRIGHTNESS) of white is mixed in. Modelled on the WHC ISJYA
 	special mark in Tourney Balance (13_wh_captain.lua: a dedicated outline added per special, removed
 	on death) but purely visual - it does not ping the unit, so it triggers no ping procs or buffs.
 
@@ -72,6 +73,12 @@ end
 
 local function scale_channel(value, strength)
 	return math.floor(value * strength + 0.5)
+end
+
+-- Sense Specials fades toward white instead of black: strength 1 keeps the color, lower strength
+-- mixes in white by (1 - strength).
+local function blend_channel_to_white(value, strength)
+	return math.floor(value + (255 - value) * (1 - strength) + 0.5)
 end
 
 local function get_local_player_position()
@@ -167,9 +174,9 @@ mod:add_update_function(function (dt)
 		if confirmed_alive then
 			local distance = player_position and Vector3.distance(player_position, Unit.world_position(unit, 0))
 			local strength = distance_strength(distance)
-			local r = scale_channel(source_color[2], strength)
-			local g = scale_channel(source_color[3], strength)
-			local b = scale_channel(source_color[4], strength)
+			local r = blend_channel_to_white(source_color[2], strength)
+			local g = blend_channel_to_white(source_color[3], strength)
+			local b = blend_channel_to_white(source_color[4], strength)
 			local data = sensed_units[unit]
 
 			if not data then

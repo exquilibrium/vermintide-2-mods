@@ -499,7 +499,7 @@ return {
 		en = "Sense Specials",
 	},
 	sense_specials_description = {
-		en = "Outlines every special until it dies, so you can tell where it is even without seeing it. The outline fades linearly with distance: 35%% black beyond 50 meters, full color at 10 meters or closer. A player tag (ping) on the special takes over the outline color while it is tagged.",
+		en = "Outlines every special until it dies, so you can tell where it is even without seeing it. The outline fades linearly with distance toward white: mostly white beyond 20 meters, full color at 5 meters or closer. A player tag (ping) on the special takes over the outline color while it is tagged.",
 	},
 	outline_sensed_special_color_group = {
 		en = "Sensed Special Outline Color",
@@ -548,6 +548,38 @@ return {
 	},
 	outline_sensed_overhead_color_b_description = {
 		en = "Default: 4",
+	},
+
+	-- {{{1 AimAssist
+	AimAssist = {
+		en = "Aim Assist",
+	},
+	aim_assist_specials = {
+		en = "Snap To Specials",
+	},
+	aim_assist_specials_description = {
+		en = "Only with a ranged weapon wielded. When a special (Gutter Runner, Packmaster, Ratling Gunner, Sorcerer, ...) is inside the aim cone around your crosshair with a clear line of sight, it is outlined; holding right click then snaps your view instantly onto its head and keeps it locked there until you release. Specials take priority over every other category.",
+	},
+	aim_assist_elites = {
+		en = "Snap To Elites",
+	},
+	aim_assist_elites_description = {
+		en = "Same as Snap To Specials, for elite enemies (Stormvermin, Chaos Warriors, Berserkers, Bestigors, ...). Priority: Special, then Elite, then Boss, then everything else.",
+	},
+	aim_assist_others = {
+		en = "Snap To Other Enemies",
+	},
+	aim_assist_others_description = {
+		en = "Same as Snap To Specials, for every enemy that is not a special or elite, including bosses (a boss ranks below elites but above trash). When several qualify, the head closest to your crosshair wins.",
+	},
+	aim_assist_angle = {
+		en = "Aim Cone Angle",
+	},
+	aim_assist_angle_description = {
+		en = "How far from your crosshair (in degrees) an enemy head can be and still be picked and outlined, and then locked onto when you press right click. Default: 6",
+	},
+	aim_assist_angle_unit = {
+		en = "°",
 	},
 
 	-- {{{1 SoundCues

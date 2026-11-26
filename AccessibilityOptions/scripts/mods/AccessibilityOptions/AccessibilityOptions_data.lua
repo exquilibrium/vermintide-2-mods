@@ -316,6 +316,38 @@ local visual_aid_widgets = {
 	color_picker_widget("outline_sensed_overhead_color_group", "outline_sensed_overhead_color_r", "outline_sensed_overhead_color_g", "outline_sensed_overhead_color_b", 227, 4, 4),
 }
 
+-- Shown as its own top-level group ("Aim Assist"); see AimAssist.lua. The outline color is the
+-- existing "Dangerous Enemy" color group in Outline Options.
+local aim_assist_widgets = {
+	{
+		setting_id = "aim_assist_specials",
+		type = "checkbox",
+		tooltip = "aim_assist_specials_description",
+		default_value = false,
+	},
+	{
+		setting_id = "aim_assist_elites",
+		type = "checkbox",
+		tooltip = "aim_assist_elites_description",
+		default_value = false,
+	},
+	{
+		setting_id = "aim_assist_others",
+		type = "checkbox",
+		tooltip = "aim_assist_others_description",
+		default_value = false,
+	},
+	{
+		setting_id = "aim_assist_angle",
+		type = "numeric",
+		tooltip = "aim_assist_angle_description",
+		range = {1, 30},
+		decimals_number = 0,
+		unit_text = "aim_assist_angle_unit",
+		default_value = 6,
+	},
+}
+
 return {
 	name = "AccessibilityOptions",
 	description = mod:localize("mod_description"),
@@ -341,6 +373,11 @@ return {
 				setting_id = "VisualAid",
 				type = "group",
 				sub_widgets = visual_aid_widgets,
+			},
+			{
+				setting_id = "AimAssist",
+				type = "group",
+				sub_widgets = aim_assist_widgets,
 			},
 		},
 		collapsed_widgets = {

@@ -4,8 +4,8 @@ local WORKSHOP_ITEM_ID = "3785995409"
 
 -- Unix timestamp (UTC) + 1000s (buffer)
 -- Timestamp below serves as marker for "_Version Mod.bat"
--- 2026-10-15 17:51 UTC
-local OUR_VERSION_TIMESTAMP = 1792086677
+-- 2026-11-26 21:24 UTC
+local OUR_VERSION_TIMESTAMP = 1795728265
 
 -- The "last_build" checkbox's displayed label (see GiveWeaponPlus_data.lua -
 -- it's a no-op checkbox, not read anywhere, just a way to surface this as a

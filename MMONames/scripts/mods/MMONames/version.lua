@@ -4,8 +4,8 @@ local WORKSHOP_ITEM_ID = "3790247727"
 
 -- Unix timestamp (UTC) + 1000s (buffer)
 -- Timestamp below serves as marker for "_Version Mod.bat"
--- 2026-10-12 12:32 UTC
-local OUR_VERSION_TIMESTAMP = 1791808331
+-- 2026-11-26 21:44 UTC
+local OUR_VERSION_TIMESTAMP = 1795729475
 
 -- The "last_build" checkbox's displayed label (see MMONames_data.lua - it's
 -- a no-op checkbox, not read anywhere, just a way to surface this as a label
