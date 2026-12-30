@@ -328,6 +328,27 @@ reads the same global for its own "is this pickup within interact range"
 check (`is_valid_social_wheel_pickup and distance <= INTERACT_RAY_DISTANCE`)
 - same root cause, same fix, just a second call site.
 
+## Objective markers (`TutorialUI.post_update` hook)
+
+User report: mission objective markers are missing in third person.
+`TutorialUI.post_update` (`scripts/ui/views/tutorial_ui.lua`) only draws the
+floating objective icons and objective health bars when
+`first_person_extension.first_person_mode` is true, and we pin that to
+`false`. The hook sets the field to `true` for the duration of that one call
+and restores it - the field directly, not `set_first_person_mode`, which
+would also toggle the body/weapon visibility.
+
+- Markers stay hidden in the states `is_in_toggle_blocked_state` covers
+  (downed, grabbed, ledge hanging...), where vanilla hides them too.
+- The marker's screen position comes from the real camera, but the "behind
+  me" check and edge arrows read `current_position()`/`current_rotation()`,
+  i.e. the character's aim. `first_person_unit` is poked to the camera for
+  the call so both agree when a camera turn is set.
+- `TutorialUI` is only loaded when the HUD is created, so it's hooked by
+  string name, which makes VMF delay the hook until entering `StateIngame`.
+
+**Not yet confirmed working in-game.**
+
 ## Missing third-person reload animation (`GenericAmmoUserExtension.start_reload_animation` hook)
 
 User report: some third-person animations sometimes seemed to be missing,

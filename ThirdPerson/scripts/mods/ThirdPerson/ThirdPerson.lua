@@ -650,6 +650,41 @@ mod:hook(GenericUnitInteractorExtension, "update", function (func, self, unit, i
 	return result
 end)
 
+-- Objective markers (and objective health bars): vanilla's TutorialUI only
+-- draws them while first_person_mode is true, which we pin to false. Fake it
+-- for the synchronous duration of the draw only. Still hidden while downed,
+-- grabbed etc., same as vanilla. first_person_unit is also poked to the
+-- camera because the "is it behind me"/edge-arrow math reads the character's
+-- aim, which can differ from the view by the camera turn.
+-- Hooked by name: the class isn't loaded until the HUD is created, so VMF
+-- has to delay the hook. See README.md ("Objective markers").
+mod:hook("TutorialUI", "post_update", function (func, self, dt, t)
+	local player = mod.third_person_active and Managers.player:local_player()
+	local unit = player and player.player_unit
+	local first_person_extension = unit and ScriptUnit.has_extension(unit, "first_person_system")
+	local status_extension = unit and ScriptUnit.has_extension(unit, "status_system")
+
+	if not first_person_extension or not status_extension or is_in_toggle_blocked_state(status_extension) then
+		return func(self, dt, t)
+	end
+
+	local first_person_unit = first_person_extension.first_person_unit
+	local camera = mod:get_owner_camera(unit, first_person_extension.world)
+	local original_position = Unit.local_position(first_person_unit, 0)
+	local original_rotation = Unit.local_rotation(first_person_unit, 0)
+	local original_first_person_mode = first_person_extension.first_person_mode
+
+	Unit.set_local_position(first_person_unit, 0, ScriptCamera.position(camera))
+	Unit.set_local_rotation(first_person_unit, 0, ScriptCamera.rotation(camera))
+	first_person_extension.first_person_mode = true
+
+	func(self, dt, t)
+
+	first_person_extension.first_person_mode = original_first_person_mode
+	Unit.set_local_position(first_person_unit, 0, original_position)
+	Unit.set_local_rotation(first_person_unit, 0, original_rotation)
+end)
+
 -- Reload animation never plays on the visible third-person body for the
 -- reloading player themselves. Vanilla's GenericAmmoUserExtension.
 -- start_reload_animation only ever does two things with the resolved
