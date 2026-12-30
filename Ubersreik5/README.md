@@ -1,16 +1,21 @@
 # Ubersreik5
 
-A Vermintide 2 mod enabling 5-player adventure-mode co-op, with reference to two other mods for patterns: **MorePlayers2** (a more mature 32-player mod) and **Grasmann's scoreboard_extension** (credited in `itemV2.cfg`). Most features are validated against a working sibling mod's pattern, not invented from scratch.
+A Vermintide 2 mod enabling adventure-mode and Chaos Wastes co-op for up to 8 players and bots, with reference to two other mods for patterns: **MorePlayers2** (a more mature 32-player mod) and **Grasmann's scoreboard_extension** (credited in `itemV2.cfg`). Most features are validated against a working sibling mod's pattern, not invented from scratch.
 
 This file exists so the in-code comments can stay short (1-2 lines). Whenever a comment says "see README", the full reasoning - the specific bug it fixes, the vanilla function it's reacting to, why the obvious simpler approach doesn't work - lives here instead.
 
 ## File layout
 
-- `Ubersreik5.lua` - main file: party size, scoreboard-reset hooks, 4->5 loop-bound fixes, duplicate hero/career selection, bot handling, crash guards, dofile list.
-- `CustomScoreboard.lua` - 5-player end-of-level scoreboard UI: real 5th panel, scrollbar for extra stat columns.
+- `Ubersreik5.lua` - main file: party size, scoreboard-reset hooks, 4->8 loop-bound fixes, HUD frame layout, duplicate hero/career selection, bot handling, crash guards, dofile list.
+- `CustomScoreboard.lua` - end-of-level scoreboard UI for up to 8 players: extra player panels, vertical scrollbar for extra stat rows, screen-width-aware centering and horizontal column scrolling.
 - `CustomScoreboardScoresFunctions.lua` - custom stat tracking (kill combos, burst dmg, healing, pings, overkill, etc.) + host-authoritative catch-up sync for mid-mission reconnects.
-- `ConflictDirectorClustering.lua` - extends AI Director player-clustering math from 4 to 5 players.
-- `MatchmakingPartySlot5.lua` - 5th-player readiness dot on the matchmaking overlay.
+- `ConflictDirectorClustering.lua` - extends AI Director player-clustering math from 4 to 5 players (deliberately stays at 5).
+- `MatchmakingPartySlot5.lua` - 5th-player readiness dot on the matchmaking overlay; keeps the overlay at 5 slots.
+- `NetworkArrayClamp.lua` - clamps the vote-voter and end-of-level (`rpc_gm_event_end_conditions_met`) RPC arrays to 4 entries on send (vanilla's network config sizes them for 4; 4-player games are untouched). Unverified in a 5-player session: if clients ever show a 5th-player gap in vote lists or end-screen percentages, this is why.
+- `ChaosWastesAndWeaves.lua` - 8 party slots in Chaos Wastes, and a different hero per bot in Chaos Wastes and Weaves.
+- `TabScreenScroll.lua` - scrolls the Tab screen when the hero rows don't all fit (rows needed for 5 heroes: 1250 UI units, more for 6-8; 1080p, or 1440p with UI scaling on, has 1080).
+- `FireColour.lua` - keeps your own Sienna's fire colour when a second Sienna spawns.
+- `LateHooks.lua` - hooks classes that load after mods; used by the two files above.
 - `SkipEndOfLevelLoot.lua` - skips a vanilla backend call not built for a 5th player.
 
 ## Framework limitation: hook chaining
@@ -22,7 +27,7 @@ This modding framework does not chain multiple `mod:hook`/`mod:hook_safe` regist
 ## Ubersreik5.lua
 
 ### MAX_PLAYERS and party size
-`MAX_PLAYERS = 5` is set at the very top, before `MechanismSettings`/`MatchmakingSettings`/`PlayerManager` overrides run, because those execute immediately at mod-load time (not inside a hook) and read it directly.
+`MAX_PLAYERS = 8` (same as Versus) is set at the very top, before `MechanismSettings`/`MatchmakingSettings`/`PlayerManager` overrides run, because those execute immediately at mod-load time (not inside a hook) and read it directly.
 
 ### Scoreboard reset: on_enter
 A single `StateIngame.on_enter` hook resets everything - the mod's own `PlayerScores` table and vanilla's own native stats - whenever `game_mode_key()` is `"inn"`, `"inn_deus"`, or `"adventure"`.
@@ -41,11 +46,18 @@ The reset itself does three things:
 ### Party/lobby/matchmaking capacity
 `MechanismSettings`/`MatchmakingSettings`/`PlayerManager` overrides run immediately at mod-load time (not inside a hook), so `MAX_PLAYERS` must already be set above them.
 
+Two things deliberately stay at 5: the AI director's player clustering (`ConflictDirectorClustering.lua`, so players 6-8 are not counted by it) and the matchmaking panel (`MatchmakingPartySlot5.lua`).
+
+Not verified for 8 (needs a real game): the engine's network config limits, which mods cannot change; the server-controlled buff limit with 8 bodies; the Playfab end-of-level loot request with 8 players; spawn points; and how Chaos Wastes copes (its map and shop still show 4 portraits).
+
 ### EventLightSpawnerExtension / BeastmenStandardExtension
 Both hardcode a 4-slot spawn/astar-check pool (event light spirits e.g. Halescourge; beastmen banner/standard aura). Extended to `MAX_PLAYERS` slots.
 
 ### UnitFramesHandler._create_party_members_unit_frames
 Vanilla's `NUM_PARTY_MEMBERS` excludes self (party size 4 -> 3 other frames), so the fix uses `MAX_PLAYERS - 1`, not `MAX_PLAYERS`.
+
+### UnitFramesHandler._align_party_member_frames
+Vanilla stacks teammate frames 220 units apart, so only 4 fit on a 1080-unit screen (6 at 1440p with UI scaling off). The rest continue in a second column, 300 units to the right. Untested.
 
 ### Duplicate hero/career selection
 Stubs the low-level primitives every higher-level UI/flow function ultimately queries (`try_reserve_profile_for_peer`, `profile_available_for_peer`, `is_free_in_lobby`, `is_profile_in_use`) rather than patching each higher-level function individually. This allows fully identical duplicate hero+career picks (no "exact combo still blocked" restriction) - matches a proven, more general 32-player mod ("MorePlayers2").
@@ -53,16 +65,19 @@ Stubs the low-level primitives every higher-level UI/flow function ultimately qu
 `try_reserve_profile_for_peer` keeps vanilla's own idempotency check and conditional `_request_lobby_data_sync()` flag (`profile_synchronizer.lua`) - only the branch that blocks the request outright when a *different* peer already holds that profile+career is removed, since allowing that is this stub's whole purpose. An earlier version of this stub unconditionally cleared and rewrote the reservation on every single call, with no check for "this peer already holds exactly this" - harmless most of the time, but a weak connection tends to mean retried/duplicate `rpc_request_profile` calls, and unconditionally churning the reservation state on every retry (instead of vanilla's own idempotent no-op for that case) was one identified way this mod's own code, not just raw player count, made a still-mid-handshake player more likely at end-of-level than the 4-player vanilla game ever sees - see the `ScoreboardHelper.get_grouped_topic_statistics` hook below for the actual crash this can trigger.
 
 ### Bot hero picker (`_get_first_available_bot_profile`)
-Stubbing `is_profile_in_use`/`is_free_in_lobby` above (needed so humans can freely duplicate heroes) also blinds vanilla's own bot-hero-picker priority sort to real usage, so it would otherwise deterministically pick the same hero for every bot. This hook checks real usage directly via `Managers.player:players()` instead, so bots still default to one of each hero and only duplicate when every hero is taken.
+Stubbing `is_profile_in_use`/`is_free_in_lobby` above (needed so humans can freely duplicate heroes) also blinds vanilla's own bot-hero-picker priority sort to real usage, so it would otherwise deterministically pick the same hero for every bot. This hook checks real usage directly via `Managers.player:players()` instead, so bots default to one of each hero. Once every hero is taken (by humans or bots), each further bot is a Bardin Slayer (`mod.slayer_bot`), used by Chaos Wastes and Weaves too.
 
-Sorts the resulting free-profile list by `self._bot_profile_id_to_priority_id` and takes the top entry - the same sort-and-take-first vanilla's own version does, just over this mod's real-usage-filtered list instead of vanilla's `is_profile_in_use`-filtered one - so `PlayerData.bot_spawn_priority` (the user-configured bot hero priority order, set from the hero-select screen) is still respected. An earlier version of this hook picked randomly among the free list instead, which fixed the same-hero-for-every-bot bug this hook exists for but silently dropped priority ordering as a side effect - nothing about fixing the `is_profile_in_use` blindness actually required abandoning the sort. The "every profile already taken" fallback branch (a full party of duplicate-picking humans/bots) resolves `profile_index` the same way, sorting every profile by priority rather than picking randomly, instead of a separate random pick.
+Sorts the resulting free-profile list by `self._bot_profile_id_to_priority_id` and takes the top entry - the same sort-and-take-first vanilla's own version does, just over this mod's real-usage-filtered list instead of vanilla's `is_profile_in_use`-filtered one - so `PlayerData.bot_spawn_priority` (the user-configured bot hero priority order, set from the hero-select screen) is still respected. An earlier version of this hook picked randomly among the free list instead, which fixed the same-hero-for-every-bot bug this hook exists for but silently dropped priority ordering as a side effect.
 
 Deliberately **not** using `Managers.party._player_statuses` for "used" tracking: vanilla's own bot/profile removal (`ProfileSynchronizer._unassign_profiles_of_peer`) only clears the `ProfileSynchronizer`'s own state - it never clears `status.profile_index` on the party status entry, and nothing else ever deletes a status entry either. So once a bot has ever held a hero, that entry keeps reporting it as "used" forever, even long after the bot is removed - which is exactly what was still causing duplicates after removing and re-adding bots (party state, unlike a single mission, survives map<->keep transitions). `Managers.player:players()` is properly pruned on disconnect/removal instead.
 
 `mod._bots_assigned_this_batch` is belt-and-suspenders against a within-batch timing gap: `_handle_bots` below calls `_add_bot` in a tight loop to fill several slots at once, and this table is this function's own immediate record of what it has already handed out *this batch*, in case one bot's pick hasn't landed on its player object yet by the time the next bot's check runs.
 
 ### Bot fill count (`_handle_bots`)
-Vanilla always fills every open party slot with bots (`max_bots = party.num_slots`). Replaced with a user-configured count (mod option "numberofbots", read into the `fillwithbots` global by `on_all_mods_loaded`/`on_setting_changed`) so players can run with fewer than a full 5-player party of bots.
+Vanilla always fills every open party slot with bots (`max_bots = party.num_slots`). Replaced with a user-configured count (mod option "numberofbots", read into the `fillwithbots` global by `on_all_mods_loaded`/`on_setting_changed`) so players can run with fewer than a full party of bots (0-7).
+
+### Saved career (`ProfileSynchronizer.assign_full_profile` hook)
+On the host, assigning a bot writes the bot's career into the saved career of that hero. A Slayer bot would therefore switch a host who plays another Bardin career to Slayer, so the player's own career is written back.
 
 ### `ferror` guard
 Boss-kill achievement tracking hard-crashes the instant a 5th local player exists (`death_reactions.lua`'s `"while player_manager:local_player(local_player_id) ~= nil do if local_player_id > 4 then ferror(...)"`). This silences exactly that one assert message rather than patching the underlying loop bound (deep engine-adjacent achievement code) - the only cost is the 5th player's boss-kill achievement progress not being tracked for that instance.
@@ -79,13 +94,15 @@ The Deus/Chaos Wastes map board only has 4 authored token-placement poses (`refe
 ### GameSession.game_object_field guard
 Returns safe defaults for health-related fields instead of erroring when a game object hasn't finished syncing yet - a timing race that becomes more likely with more simultaneous peers, not something tied to a specific player count.
 
+The same hook maps a `local_player_id` of 0 back to 8. A host with 7 bots gives one bot id 8, which wraps to 0 in the game object (the same remap MorePlayers2 does). RPCs that carry the id are not covered and are unverified.
+
 ### dofile list
-Loads `CustomScoreboard`, `CustomScoreboardScoresFunctions`, `MatchmakingPartySlot5`, `ConflictDirectorClustering`, and `SkipEndOfLevelLoot` - see their own sections below. `SkipEndOfLevelLoot` exists because `generate_end_of_level_loot` sends the full player roster to a remote Playfab CloudScript call this mod doesn't control, and that backend logic isn't built for a 5th player.
+Loads `CustomScoreboard`, `CustomScoreboardScoresFunctions`, `MatchmakingPartySlot5`, `ConflictDirectorClustering`, `NetworkArrayClamp`, `LateHooks`, `ChaosWastesAndWeaves`, `TabScreenScroll` and `FireColour`. `SkipEndOfLevelLoot` is currently commented out.
 
 ## CustomScoreboard.lua
 
 ### Why a real 5th panel, not a resize
-Vanilla's own row widgets (`UIWidgets.create_score_entry`/`create_score_topics`) bake in their row count and *size* at widget-creation time (a `size` constructor parameter, not something read live from the scenegraph node) - so getting players 1-4 to actually render thinner/taller requires fully recreating those widgets with the new size, not just resizing their scenegraph nodes. `create_ui_elements` below does exactly that: calls vanilla's own version first, then rebuilds `scores_topics` and all 5 score widgets at this mod's size/row-capacity.
+Vanilla's own row widgets (`UIWidgets.create_score_entry`/`create_score_topics`) bake in their row count and *size* at widget-creation time (a `size` constructor parameter, not something read live from the scenegraph node) - so getting players 1-4 to actually render thinner/taller requires fully recreating those widgets with the new size, not just resizing their scenegraph nodes. `create_ui_elements` below does exactly that: calls vanilla's own version first, then rebuilds `scores_topics` and all 8 score widgets at this mod's size/row-capacity.
 
 ### Row layout math (`BOTTOM_PADDING_ROWS`, panel sizing)
 Mirrors vanilla's own `UIWidgets.create_score_entry`/`create_score_topics`: both lay out row `k` at `y = size[2] - 80 - k * row_bg_settings.size[2]`, where `row_bg_settings` comes from the `"scoreboard_topic_bg"` atlas entry - 39px tall, not the round 40 you'd guess. Sizing the panel for anything but exactly `header + rows_default * 39` leaves dead space below the last row that grows by the same amount at every row count (extension adds height 1:1 per row, so the mismatch never gets absorbed). `BOTTOM_PADDING_ROWS` adds exactly that much dead space back deliberately - it's added to the base size (not run through `extension()`), so it stays a constant 1 empty row of padding regardless of how many rows `fit_rows_to_screen()` computes, without shifting the scrollbar's `visible_rows` count (which only counts real content rows).
@@ -100,14 +117,26 @@ This is also the one hook handling the matchmaking overlay's `party_slot_5` node
 
 `TOP_OFFSET`: `UIRenderer.begin_pass` calls `UISceneGraph.update_scenegraph` every frame, which *does* apply `vertical_alignment` via `align()` against the engine's real per-resolution screen height, not a hardcoded 1080. With `vertical_alignment = "top"`, a child's top edge resolves to `position[2] + screen_height` regardless of the child's own size - so pinning `TOP_OFFSET` needs no compensation for `mod.scoreboard:extension()` at all (unlike `"center"`, which would need half the size delta subtracted to hold an edge fixed), and stays correct across resolutions/aspect ratios since `screen_height` comes from the engine instead of an assumed 1080. `player_frame_i` (portraits) and the level icon attach `"top"` further down this same parent chain, so they inherit this fixed position automatically.
 
-`scenegraph_def` is vanilla's own module-level table, shared/reused for every scoreboard built for the rest of the game session (not recreated per build). So `player_panel_5`/`player_frame_5`/`scrollbar` must only be added once (guarded by `if not scenegraph_def.player_panel_5`), while everything that depends on `mod.scoreboard.rows` (size, position, alignment) must still run on every call regardless - `fit_rows_to_screen()` (below) recomputes it fresh every time for exactly this reason, so a resolution change between missions takes effect immediately rather than reusing a stale row count from whatever resolution the last scoreboard was built at.
+`scenegraph_def` is vanilla's own module-level table, shared/reused for every scoreboard built for the rest of the game session (not recreated per build). So `player_panel_5+`/`player_frame_5+`/`scrollbar`/`columns_info` must only be added once (each node guarded individually), while everything that depends on `mod.scoreboard.rows` (size, position, alignment) must still run on every call regardless - `fit_rows_to_screen()` (below) recomputes it fresh every time for exactly this reason, so a resolution change between missions takes effect immediately rather than reusing a stale row count from whatever resolution the last scoreboard was built at.
 
 Not defended against: another mod that also adds a 5th player and mutates this same shared `scenegraph_def` before calling through to this mod's own hooks (observed with "Dream Onslaught") - that can leave `player_panel_5` present without this mod's own `scrollbar`/`player_frame_5`, since the guard above treats all three as a single unit. Not worth guarding against: the two mods aren't meant to run together (both implement 5-player mode independently and fight over several other shared systems - scoreboard `_setup_player_scores`, `ConflictUtils` AI clustering, matchmaking `party_slot_5` - well beyond just this one guard), and Dream Onslaught's own 5-player mode has its own setting to disable it.
 
 **`fit_rows_to_screen()`** (no user-facing row-count setting exists - this always picks the best fit): because `TOP_OFFSET` pins the panel's *top* edge (not its bottom), a taller row count only ever grows the panel *downward* - with no built-in stop, enough rows would push the panel's bottom edge down over vanilla's own "return to keep" button (`level_end_view_v2_definitions.lua`'s `ready_button_alone` - a *separate* scenegraph/renderer entirely, owned by the outer `LevelEndView`, not `EndViewStateScore`, so it can't be read live from here). `ready_button_alone` is `vertical_alignment = "bottom"`, `position[2] = 80`, `size[2] = 70` - "bottom" alignment's multiplier is 0, so unlike `TOP_OFFSET` its resolved position *doesn't* depend on screen height at all, making its top edge a fixed `150` units above the screen's bottom edge on every resolution. `fit_rows_to_screen()` reads the actual current screen height live off the engine's own `RESOLUTION_LOOKUP.res_h * RESOLUTION_LOOKUP.inv_scale` (the same value `UISceneGraph.update_scenegraph`'s `"fit"` scale mode computes for the `"screen"` node - see `TOP_OFFSET`'s note above), then picks the largest row count whose resulting panel height still leaves a `BUTTON_MARGIN`-sized gap above that fixed `150`. Clamped to `[MIN_ROWS, WIDGET_ROW_CAPACITY]` - a narrow/tall aspect ratio (e.g. portrait) can compute well past `WIDGET_ROW_CAPACITY` since the button's fixed 150 stays put while the screen's own live height keeps growing, and the row widgets simply don't have slots past that ceiling; `MIN_ROWS` keeps a degenerate case (a tiny window) from shrinking toward zero.
 
 ### `move_inner_panels` / `move_outer_panels`
-Vanilla's own entrance animation directly overwrites `player_panel_1-4`'s `local_position[1]` every frame, sliding them to vanilla's hardcoded 4-player rest spots (`-700, -375, 375, 700`) - overriding whatever `init_scenegraph` set as their base position. Since `player_panel_5` has no animation entry of its own, it would just sit at its `init_scenegraph` position (650), landing on top of panels 3/4's vanilla rest spots. Re-registering both callbacks with new rest spots (evenly spaced alongside the topics column at -700 and panel 5 at 650) is the fix.
+Vanilla's own entrance animation directly overwrites `player_panel_1-4`'s `local_position[1]` every frame, sliding them to vanilla's hardcoded 4-player rest spots (`-700, -375, 375, 700`) - overriding whatever `init_scenegraph` set as their base position. Panels 5+ have no animation entry of their own. Both callbacks are re-registered to call `slide_columns`, which reads the live layout (below): each *visible* column slides in from its own side (left of center from the left, the rest from the right) and lands on `mod.scoreboard:column_x(slot)`; the edge columns are the "outer" animation, everything between them the "inner" one. Because the rest spot is read live every frame, scrolling during the 0.3-0.4 s animation just lands on the new layout.
+
+### Horizontal layout and scrolling (up to 8 players)
+Panels exist for `MAX_SCOREBOARD_PLAYERS` (8) players; the layout is all in `mod.scoreboard`.
+- **Fixed label column**: `scores_topics` is its own scenegraph node, independent of the player panels, so only the player columns ever move.
+- **Column budget** (`fit_columns_to_screen`, recomputed per build like `fit_rows_to_screen`): UI width in units is `RESOLUTION_LOOKUP.res_w * inv_scale` (always >= 1920 because the root is a `"fit"` node; ~2580 on 21:9). A block of `V` columns is `350 (label) + 75 (gap) + 200 + (V - 1) * 250` wide; `V` is the most that fits inside a `SCREEN_SIDE_MARGIN` (60) margin per side, clamped to 1..8. At 1920 wide that is 5 columns; 1440p with UI scaling off (2560) shows all 8.
+- **Centering** (`set_players`): visible columns = `min(players, V)`; the whole block (label + columns) is centered on screen, so 3-4 players and ultrawide are centered too (the old fixed layout sat ~62 units left of center). Called from the `_setup_player_scores` hook because the player count isn't known when `init_scenegraph` runs; `init_scenegraph` only sets a placeholder.
+- **Scrolling** (`column_offset`, whole columns, no pixel clipping since the renderer has none): panel `i` is in slot `i - column_offset`; `apply` positions each panel (its portrait frame is a child), and sets `content.visible = false` on the hero/score widget of any panel outside slots `1..V` (`UIRenderer.draw_widget` honors `content.visible == false`). Scroll input only exists when `players > V`: Shift+mouse wheel, a horizontal wheel/tilt (`scroll_axis[1]`), or Left/Right arrow keys (raw `Keyboard` calls - the `end_of_level` input service has no left/right scroll action; key names resolved once under `pcall`, a bad name just disables that key). Shift held skips the vertical `scrollbar:scroll` so one wheel notch doesn't do both.
+- **Hint**: a `columns_info` text widget above the label shows "Players a-b of n (Shift+Wheel)" only while scrolling is possible.
+- Not handled: gamepad column scrolling (vanilla's own gamepad selection already caps at 4 panels) and clicking arrows.
+
+### `LevelEndView._gather_hero_locations` hook
+The victory parading screen crashed with 5 heroes: `TeamPreviewer.update_hero_arrangement` reads `arrangement[i]` for every hero, vanilla only guarantees spots 1-4, and `Vector3Aux.unbox(nil)` errors (`vector3.lua:91: attempt to index local 'boxed_vector'`). With 5 or more heroes, all of them are spread evenly along the line between vanilla's two farthest spots, stretched up to 1.5x its width. Whether the camera frames them well, and how much 7-8 heroes overlap, is unverified. Chaos Wastes' `LevelEndViewDeus` copied `LevelEndView`'s methods when the game loaded it (before mods), so the hooked method is assigned to it as well. Weave uses its own view class and is capped at 4.
 
 ### `ScoreboardHelper.get_grouped_topic_statistics` hook
 Fixes a whole-scoreboard-blank bug: `ProfileSynchronizer.profile_by_peer` (`profile_synchronizer.lua`) deliberately returns `nil, nil` for a peer not yet in `get_peers_with_full_profiles()` - i.e. still connecting/loading, which a weak connection right at end-of-level makes more likely to still be true. `get_grouped_topic_statistics` (`scoreboard_helper.lua`) is the *only* function that ever builds `players_session_score` for adventure mode (`AdventureMechanism` has no `get_players_session_score` override, so `GameMechanismManager.get_players_session_score` always falls through to this one) - and it does `SPProfiles[profile_index].careers[career_index]` on every player in one shared loop with no nil-guard at all. One still-connecting player throws before *any* player's native topics or hero portrait get built - not just that player's - which is why the whole board (vanilla's own native rows included) goes blank rather than just one column: vanilla's own bug, this mod doesn't touch this loop, but 5 simultaneous connections instead of 4 raise the odds of hitting it.
@@ -172,6 +201,16 @@ The 5th-player readiness dot on the matchmaking overlay (the small light next to
 
 `_update_status` spins each `party_slot`'s "connecting..." icon while its player is still loading in - unlike every other per-slot loop in that vanilla function, it hardcodes `"for i = 1, 4"` instead of `self._max_number_of_players`, so `party_slot_5`'s connecting icon would silently never spin. This hook duplicates just that one calculation for slot 5 rather than touching vanilla's own loop for 1-4.
 
+## Fixes from Rain's mods
+
+`ChaosWastesAndWeaves.lua`, `TabScreenScroll.lua`, `FireColour.lua` and `LateHooks.lua` come from Rain's Better Bots and Rain's Mod Load Framework, rewritten to run inside this mod; added with their reasoning in the file headers (unchanged except `TabScreenScroll.lua`, which now counts the rows that fit the screen instead of assuming 4). These versions are untested in game.
+
+- Chaos Wastes bots now follow "Number of bots" (vanilla filled every open slot). Weaves still fill every slot.
+- The Chaos Wastes map and shop only have 4 player portraits, so a 5th player is not shown on them.
+- `LateHooks.lua` sets `mod.update`; add later per-frame work to `mod.on_update` instead of replacing it.
+
 ## SkipEndOfLevelLoot.lua
+
+**Not loaded at the moment** (its `dofile` line is commented out).
 
 `BackendInterfaceLootPlayfab.generate_end_of_level_loot` sends the full player roster (`remote_player_ids_and_characters`) to a remote Playfab CloudScript function (`"generateEndOfLevelLoot"`) this mod has no control over, and that backend logic isn't built for a 5th player. This hook skips the real request entirely and returns an empty, immediately-resolved loot entry instead.

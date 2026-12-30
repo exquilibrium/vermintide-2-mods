@@ -98,9 +98,9 @@ local PLAYER_STATUS_OFFSET = {
 
 -- create_ui_elements rebuilds self._widgets fresh every call, so no
 -- "already added" guard is needed here (unlike the scenegraph hook above).
-mod:hook_safe(MatchmakingUI, "create_ui_elements", function (self)
+local function add_slot_5(self, widgets, widgets_by_name, detail_widgets, detail_widgets_by_name)
 	for i = 1, 4 do
-		local widget = self._widgets_by_name["player_status_" .. i]
+		local widget = widgets_by_name["player_status_" .. i]
 
 		if widget then
 			widget.style.texture_id.offset[1] = PLAYER_STATUS_OFFSET[i][1]
@@ -110,7 +110,7 @@ mod:hook_safe(MatchmakingUI, "create_ui_elements", function (self)
 
 	UIUtils.create_widgets({
 		player_status_5 = create_status_widget("matchmaking_light_02", PLAYER_STATUS_OFFSET[5]),
-	}, self._widgets, self._widgets_by_name)
+	}, widgets, widgets_by_name)
 
 	-- Defensive: party_slot_5 should always exist by now (added in
 	-- CustomScoreboard.lua's init_scenegraph hook), but skip cleanly instead
@@ -123,7 +123,24 @@ mod:hook_safe(MatchmakingUI, "create_ui_elements", function (self)
 
 	UIUtils.create_widgets({
 		party_slot_5 = UIWidgets.create_matchmaking_portrait(PARTY_SLOT_5_SIZE, "party_slot_5"),
-	}, self._detail_widgets, self._detail_widgets_by_name)
+	}, detail_widgets, detail_widgets_by_name)
+end
+
+-- The party holds more than the panel's 5 slots: players past the 5th are left
+-- off it, or MatchmakingUI would index widgets that don't exist.
+mod:hook_safe(MatchmakingUI, "init", function (self)
+	if Managers.mechanism:current_mechanism_name() ~= "versus" then
+		self._max_number_of_players = math.min(self._max_number_of_players, 5)
+	end
+end)
+
+-- Chaos Wastes ("deus") has its own widget set, and vanilla switches to it
+-- while still counting the adventure keep's 5 slots - so it needs slot 5 too,
+-- or MatchmakingUI indexes a nil widget and crashes. Versus never loops over
+-- party slots.
+mod:hook_safe(MatchmakingUI, "create_ui_elements", function (self)
+	add_slot_5(self, self._widgets, self._widgets_by_name, self._detail_widgets, self._detail_widgets_by_name)
+	add_slot_5(self, self._widgets_deus, self._widgets_deus_by_name, self._detail_widgets_deus, self._detail_widgets_deus_by_name)
 end)
 
 -- Vanilla's "connecting..." icon spinner hardcodes "for i = 1, 4", so

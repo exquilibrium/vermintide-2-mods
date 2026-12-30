@@ -20,7 +20,7 @@ return {
 				unit_text = "unit_text_empty",
 				range = {
 					0,
-					4,
+					7,
 				},
 			},
 		},

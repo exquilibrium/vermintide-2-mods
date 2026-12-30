@@ -1,9 +1,10 @@
 local mod = get_mod("Ubersreik5")
 mod:dofile("scripts/mods/"..mod:get_name().."/version")
 
--- Party size for adventure mode. Must be set before the settings overrides
--- below run (mod-load time, not inside a hook). See README.md.
-MAX_PLAYERS = 5
+-- Party size for adventure mode and Chaos Wastes. Must be set before the
+-- settings overrides below run. The AI director and the matchmaking panel stay
+-- at 5. See README.md.
+MAX_PLAYERS = 8
 
 -- Removed MorePlayers 2 check
 
@@ -175,6 +176,35 @@ mod:hook(UnitFramesHandler, "_create_party_members_unit_frames", function (func,
 	return true
 end)
 
+-- Vanilla stacks teammate frames 220 apart downwards, so 7 run off the screen.
+-- Past what fits, they continue in a second column.
+local FRAME_SPACING = 220
+local FRAME_COLUMN_WIDTH = 300
+
+mod:hook_safe(UnitFramesHandler, "_align_party_member_frames", function (self)
+	if self._is_dark_pact then
+		return
+	end
+
+	local screen_height = RESOLUTION_LOOKUP.res_h * RESOLUTION_LOOKUP.inv_scale
+	local rows = math.floor((screen_height - 100) / FRAME_SPACING)
+	local count = 0
+
+	for i = 2, #self._unit_frames do
+		local unit_frame = self._unit_frames[i]
+		local player_data = unit_frame.player_data
+
+		if (player_data.peer_id or player_data.connecting_peer_id) and not player_data.is_enemy then
+			local x = 80 + math.floor(count / rows) * FRAME_COLUMN_WIDTH
+			local y = -100 - (count % rows) * FRAME_SPACING
+
+			unit_frame.widget:set_position(x, y)
+
+			count = count + 1
+		end
+	end
+end)
+
 -- Duplicate hero/career selection: stub the low-level primitives every
 -- higher-level UI/flow function queries, rather than patching each one.
 -- See README.md.
@@ -213,6 +243,29 @@ end)
 
 mod._bots_assigned_this_batch = {}
 
+-- There are only 5 heroes: once all are taken, further bots are Slayers.
+mod.slayer_bot = function ()
+	local profile_index = FindProfileIndex("dwarf_ranger")
+
+	for career_index, career in ipairs(SPProfiles[profile_index].careers) do
+		if career.name == "dr_slayer" then
+			return profile_index, career_index
+		end
+	end
+end
+
+-- A bot on the host overwrites its hero's saved career. A Slayer bot would do
+-- that to a player's own Bardin, so put the player's career back.
+mod:hook_safe(ProfileSynchronizer, "assign_full_profile", function (self, peer_id, local_player_id, profile_index, career_index, is_bot)
+	local player = is_bot and Managers.player:local_player()
+
+	if player and player:profile_index() == profile_index and player:career_index() ~= career_index then
+		local hero_attributes = Managers.backend:get_interface("hero_attributes")
+
+		hero_attributes:set(SPProfiles[profile_index].display_name, "career", player:career_index())
+	end
+end)
+
 -- Stubbing is_profile_in_use above also blinds vanilla's bot-hero-picker to
 -- real usage, so it'd pick the same hero for every bot. Check real usage
 -- directly instead of trusting is_profile_in_use. See README.md.
@@ -250,27 +303,15 @@ mod:hook(GameModeAdventure, "_get_first_available_bot_profile", function (func, 
 	-- what's free - matches vanilla's own sort-and-take-first, just over
 	-- this mod's real-usage-filtered list instead of vanilla's
 	-- is_profile_in_use-filtered one. See README.md.
-	local function by_priority(a, b)
+	if #free_profile_indices == 0 then
+		return mod.slayer_bot()
+	end
+
+	table.sort(free_profile_indices, function (a, b)
 		return (bot_profile_id_to_priority_id[a] or math.huge) < (bot_profile_id_to_priority_id[b] or math.huge)
-	end
+	end)
 
-	local profile_index
-
-	if #free_profile_indices > 0 then
-		table.sort(free_profile_indices, by_priority)
-
-		profile_index = free_profile_indices[1]
-	else
-		local all_profile_indices = {}
-
-		for i = 1, #available_profiles do
-			all_profile_indices[i] = FindProfileIndex(available_profiles[i])
-		end
-
-		table.sort(all_profile_indices, by_priority)
-
-		profile_index = all_profile_indices[1]
-	end
+	local profile_index = free_profile_indices[1]
 
 	mod._bots_assigned_this_batch[profile_index] = true
 
@@ -396,7 +437,14 @@ mod:hook(GameSession, "game_object_field", function (func, game, go_id, key)
 		return nil
 	end
 
-	return func(game, go_id, key)
+	local value = func(game, go_id, key)
+
+	-- local_player_id 8 (the 8th body) wraps to 0 in the game object.
+	if key == "local_player_id" and value == 0 then
+		return 8
+	end
+
+	return value
 end)
 
 -- See README.md for what each of these does and why.
@@ -404,6 +452,11 @@ mod:dofile("scripts/mods/Ubersreik5/CustomScoreboard")
 mod:dofile("scripts/mods/Ubersreik5/CustomScoreboardScoresFunctions")
 mod:dofile("scripts/mods/Ubersreik5/MatchmakingPartySlot5")
 mod:dofile("scripts/mods/Ubersreik5/ConflictDirectorClustering")
+mod:dofile("scripts/mods/Ubersreik5/NetworkArrayClamp")
+mod:dofile("scripts/mods/Ubersreik5/LateHooks") -- before the two late-hooking files below
+mod:dofile("scripts/mods/Ubersreik5/ChaosWastesAndWeaves")
+mod:dofile("scripts/mods/Ubersreik5/TabScreenScroll")
+mod:dofile("scripts/mods/Ubersreik5/FireColour")
 -- Kept for archiving.
 --mod:dofile("scripts/mods/Ubersreik5/SkipEndOfLevelLoot")
 
