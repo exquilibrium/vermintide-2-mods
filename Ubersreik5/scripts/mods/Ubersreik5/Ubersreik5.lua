@@ -176,35 +176,6 @@ mod:hook(UnitFramesHandler, "_create_party_members_unit_frames", function (func,
 	return true
 end)
 
--- Vanilla stacks teammate frames 220 apart downwards, so 7 run off the screen.
--- Past what fits, they continue in a second column.
-local FRAME_SPACING = 220
-local FRAME_COLUMN_WIDTH = 300
-
-mod:hook_safe(UnitFramesHandler, "_align_party_member_frames", function (self)
-	if self._is_dark_pact then
-		return
-	end
-
-	local screen_height = RESOLUTION_LOOKUP.res_h * RESOLUTION_LOOKUP.inv_scale
-	local rows = math.floor((screen_height - 100) / FRAME_SPACING)
-	local count = 0
-
-	for i = 2, #self._unit_frames do
-		local unit_frame = self._unit_frames[i]
-		local player_data = unit_frame.player_data
-
-		if (player_data.peer_id or player_data.connecting_peer_id) and not player_data.is_enemy then
-			local x = 80 + math.floor(count / rows) * FRAME_COLUMN_WIDTH
-			local y = -100 - (count % rows) * FRAME_SPACING
-
-			unit_frame.widget:set_position(x, y)
-
-			count = count + 1
-		end
-	end
-end)
-
 -- Duplicate hero/career selection: stub the low-level primitives every
 -- higher-level UI/flow function queries, rather than patching each one.
 -- See README.md.

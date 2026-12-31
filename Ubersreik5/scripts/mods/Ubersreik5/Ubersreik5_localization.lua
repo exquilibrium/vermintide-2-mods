@@ -7,7 +7,7 @@ return {
 		en = "%s: Failed to check the Steam Workshop for updates.",
 	},
 	last_build = {
-		en = "Last Build: 2026-12-30 22:56 UTC",
+		en = "Last Build: 2026-12-31 00:39 UTC",
 	},
 	MUC_out_of_date = {
 		en = "%s: A newer version is available on the Steam Workshop. Please update it.",

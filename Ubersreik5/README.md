@@ -6,7 +6,7 @@ This file exists so the in-code comments can stay short (1-2 lines). Whenever a 
 
 ## File layout
 
-- `Ubersreik5.lua` - main file: party size, scoreboard-reset hooks, 4->8 loop-bound fixes, HUD frame layout, duplicate hero/career selection, bot handling, crash guards, dofile list.
+- `Ubersreik5.lua` - main file: party size, scoreboard-reset hooks, 4->8 loop-bound fixes, duplicate hero/career selection, bot handling, crash guards, dofile list.
 - `CustomScoreboard.lua` - end-of-level scoreboard UI for up to 8 players: extra player panels, vertical scrollbar for extra stat rows, screen-width-aware centering and horizontal column scrolling.
 - `CustomScoreboardScoresFunctions.lua` - custom stat tracking (kill combos, burst dmg, healing, pings, overkill, etc.) + host-authoritative catch-up sync for mid-mission reconnects.
 - `ConflictDirectorClustering.lua` - extends AI Director player-clustering math from 4 to 5 players (deliberately stays at 5).
@@ -56,8 +56,7 @@ Both hardcode a 4-slot spawn/astar-check pool (event light spirits e.g. Halescou
 ### UnitFramesHandler._create_party_members_unit_frames
 Vanilla's `NUM_PARTY_MEMBERS` excludes self (party size 4 -> 3 other frames), so the fix uses `MAX_PLAYERS - 1`, not `MAX_PLAYERS`.
 
-### UnitFramesHandler._align_party_member_frames
-Vanilla stacks teammate frames 220 units apart, so only 4 fit on a 1080-unit screen (6 at 1440p with UI scaling off). The rest continue in a second column, 300 units to the right. Untested.
+Frame positions are deliberately left alone, so HUD mods such as UI Tweaks keep control of them. Vanilla puts each extra frame 220 units further down, so with 6-8 players the last ones fall off a 1080-unit screen unless moved with such a mod.
 
 ### Duplicate hero/career selection
 Stubs the low-level primitives every higher-level UI/flow function ultimately queries (`try_reserve_profile_for_peer`, `profile_available_for_peer`, `is_free_in_lobby`, `is_profile_in_use`) rather than patching each higher-level function individually. This allows fully identical duplicate hero+career picks (no "exact combo still blocked" restriction) - matches a proven, more general 32-player mod ("MorePlayers2").
